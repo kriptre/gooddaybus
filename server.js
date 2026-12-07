@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const os = require('os');
 const crypto = require('node:crypto');
 const db = require('./db');
+const { parsePhone } = require('./lib/phone.js'); // спільний із клієнтом розбір телефонів
 
 // Завантажуємо секрети з файлу .env (якщо є). Node 22+ має вбудований loadEnvFile.
 try { process.loadEnvFile(); } catch { /* .env необов'язковий */ }
@@ -157,6 +158,15 @@ const ERR = {
     noPassengers: { uk: 'Додайте хоча б одного пасажира', en: 'Add at least one passenger' },
     passengerNameRequired: { uk: i => `Вкажіть ім'я та прізвище пасажира №${i}`, en: i => `Enter the first and last name of passenger #${i}` },
     passengerPhoneInvalid: { uk: i => `Перевірте телефон пасажира №${i}`, en: i => `Check the phone number of passenger #${i}` },
+    passengerPhoneUnknownCountry: {
+        uk: i => `Не вдалося визначити країну за номером пасажира №${i}. Почніть із коду країни, напр. +380 або +48.`,
+        en: i => `Could not detect the country from the phone number of passenger #${i}. Start with a country code, e.g. +380 or +48.`
+    },
+    passengerPhoneLength: {
+        uk: (i, cc, exp, got) => `У номері пасажира №${i} після коду +${cc} має бути ${exp} цифр, а введено ${got}.`,
+        en: (i, cc, exp, got) => `The phone number of passenger #${i} must have ${exp} digits after the +${cc} country code, but ${got} were entered.`
+    },
+    messengerPhoneInvalid: { uk: 'Перевірте номер Telegram / Viber.', en: 'Check the Telegram / Viber number.' },
     tooManyOrders: { uk: 'Забагато заявок. Спробуйте трохи пізніше або зателефонуйте нам.', en: 'Too many requests. Please try again later or call us.' },
     tooManyRequestsShort: { uk: 'Забагато запитів', en: 'Too many requests' },
     bookingNotFound: { uk: 'Бронь не знайдено', en: 'Booking not found' },
@@ -748,23 +758,14 @@ async function initTelegram() {
     console.log('   🔘 Telegram-кнопки керування заявками активні');
 }
 
-const phoneDigits = s => (String(s || '').match(/\d/g) || []).length;
 const cap = (v, n) => String(v == null ? '' : v).slice(0, n); // обрізаємо надто довгі рядки
 // Для підстановки НЕДОВІРЕНИХ рядків у console.log: прибираємо переноси/керівні символи,
 // інакше зловмисник \n-ом у полі підробляє цілі рядки лога (перевірено - працювало)
 const logStr = (v, n = 200) => cap(v, n).replace(/[\x00-\x1f\x7f]+/g, ' ');
 
-// Нормалізація телефону: люди в Україні часто вводять без коду країни (067...) або без
-// плюса (380...). Прибираємо роздільники та приводимо явно українські формати до
-// +380XXXXXXXXX. Іноземні номери з "+" чи "00" не вгадуємо - лишаємо як ввели.
-function normalizePhone(raw) {
-    let s = String(raw || '').trim().replace(/[\s\-().]/g, '');
-    if (/^00\d{8,}$/.test(s)) s = '+' + s.slice(2); // 0038067... → +38067...
-    if (s.startsWith('+')) return s;
-    if (/^380\d{9}$/.test(s)) return '+' + s;       // 380671234567 → +380671234567
-    if (/^0\d{9}$/.test(s)) return '+38' + s;       // 0671234567  → +380671234567
-    return s;
-}
+// Нормалізація й перевірка телефону - у lib/phone.js, спільному з клієнтом. Раніше тут
+// була власна копія, яка розійшлася з клієнтською, і яка з польського 501234567 робила
+// неіснуючий український +38501234567.
 const MAX_PASSENGERS = 30;
 
 // ==========================================
@@ -967,7 +968,7 @@ app.post('/api/order', async (req, res) => {
             .slice(0, MAX_PASSENGERS)
             .map(p => ({
                 name: cap(String(p.name || '').trim(), 80), surname: cap(String(p.surname || '').trim(), 80),
-                phone: normalizePhone(cap(String(p.phone || '').trim(), 32)),
+                phone: cap(String(p.phone || '').trim(), 32), // нормалізується нижче, після перевірки
                 ticket_type: cap(p.ticket_type || '', 40), discount_label: cap(String(p.discount_label || '').trim(), 80), discount_percent: +p.discount_percent || 0,
                 // Обране місце (id для create_booking + номер для людей); 0 = автоматично
                 seat: Math.max(0, parseInt(p.seat, 10) || 0), seat_name: cap(String(p.seat_name || '').trim(), 8)
@@ -982,10 +983,17 @@ app.post('/api/order', async (req, res) => {
             if (p.name.length < 1 || p.surname.length < 1) {
                 return reject400('passengerNameRequired', i + 1);
             }
-            const d = phoneDigits(p.phone);
-            if (d < 9 || d > 15) {
+            const r = parsePhone(p.phone);
+            if (!r.ok) {
+                if (r.reason === 'length') {
+                    return reject400('passengerPhoneLength', i + 1, r.cc, r.expected.join(' або '), r.got);
+                }
+                if (r.reason === 'unknownCountry') {
+                    return reject400('passengerPhoneUnknownCountry', i + 1);
+                }
                 return reject400('passengerPhoneInvalid', i + 1);
             }
+            p.phone = r.e164; // далі всюди йде лише E.164
         }
 
         // 3) Обмеження частоти за IP
