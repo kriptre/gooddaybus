@@ -117,8 +117,8 @@
          нею написані заголовок і текст першого екрана. Іконки - локальний SVG-спрайт /_sprite.svg. -->
     <link rel="preload" href="/fonts/nunito-normal-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/fonts/cormorantgaramond-normal-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/styles.min.css?v=3cb5ede82d">
-    <link rel="preload" href="/common.min.js?v=3cb5ede82d" as="script">
+    <link rel="stylesheet" href="/styles.min.css?v=f51f863e84">
+    <link rel="preload" href="/common.min.js?v=f51f863e84" as="script">
 </head>
 <body>
 <!-- GTM-BODY START -->
@@ -362,15 +362,6 @@
                 <div id="pax-list"></div>
                 <button type="button" class="btn-addpax" id="add-pax"><svg class="ic" aria-hidden="true"><use href="/_sprite.svg#i-plus"></use></svg> <span data-i18n="modal.addPax">Додати пасажира</span></button>
 
-                <!-- Контакт у мессенджері: один на заявку, а не в кожному рядку пасажира -
-                     для аудиторії у віці коротка форма важливіша за гнучкість. Видиме поле,
-                     а не всередині "Додатково": сховане ніхто не заповнить. -->
-                <div class="fg" id="messenger-field" style="margin:16px 0 0">
-                    <label class="f-lbl" for="c-messenger"><span data-i18n="modal.messengerLabel">Telegram / Viber</span> <span class="f-opt" data-i18n="modal.messengerOptional">- необовʼязково</span></label>
-                    <input type="tel" id="c-messenger" class="f-inp" placeholder="+380 XX XXX XX XX" inputmode="tel" data-i18n-attr="placeholder:modal.messengerPlaceholder">
-                    <div class="ph-hint"></div>
-                </div>
-
                 <!-- Вибір місця: схема салону (зʼявляється лише на рейсах, де перевізник це дозволяє) -->
                 <div id="seat-block" class="seat-block" style="display:none"></div>
 
@@ -470,7 +461,7 @@
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 
 <script>window.__ROUTE__ = {"fromId":33,"toId":460,"fromName":"Львів","toName":"Прага","slug":"lviv-praha"};</script>
-<script src="/common.min.js?v=3cb5ede82d"></script>
-<script src="/app.min.js?v=3cb5ede82d"></script>
+<script src="/common.min.js?v=f51f863e84"></script>
+<script src="/app.min.js?v=f51f863e84"></script>
 </body>
 </html>

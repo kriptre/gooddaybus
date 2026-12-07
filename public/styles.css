@@ -492,7 +492,7 @@
         .pax-del:hover { color: var(--red); background: #FDECEA; }
         .pax-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .pax-grid .fg { margin-bottom: 0; }
-        .pax-grid .pax-phone-fg { grid-column: 1 / -1; }
+        .pax-grid .pax-phone-fg, .pax-grid .pax-msgr-fg { grid-column: 1 / -1; }
         .btn-addpax { width: 100%; margin-top: 14px; background: var(--orange-bg); border: 1.5px dashed var(--orange-brd); color: var(--orange); border-radius: var(--r); padding: 12px; font-family: 'Nunito', sans-serif; font-size: 14px; font-weight: 800; cursor: pointer; transition: var(--tr); display: flex; align-items: center; justify-content: center; gap: 8px; }
         .btn-addpax:hover { background: var(--orange); color: #fff; border-color: var(--orange); }
         .fg { margin-bottom: 16px; }

@@ -308,6 +308,9 @@
             phoneNoNumber: 'Після коду країни немає самого номера.',
             phoneLength: (cc, exp, got) => `У номері +${cc} має бути ${exp} цифр після коду, а ви ввели ${got}.`,
             phoneRequired: 'Вкажіть номер телефону - менеджер зателефонує для підтвердження.',
+            messenger: 'Telegram / Viber',
+            messengerOptional: 'необовʼязково',
+            messengerInvalid: n => `Перевірте номер Telegram / Viber пасажира №${n}.`,
             title: n => `Пасажир №${n}`,
             fullTicket: 'Повний квиток',
             discTitle: 'Знижка для пасажирів',
@@ -332,9 +335,6 @@
             titleBook: 'Бронювання поїздки',
             titleOrder: 'Замовити поїздку',
             groupPrepayBadge: 'Попередня оплата 1 квитка',
-            // Підпис, позначка "необовʼязково" та placeholder поля мессенджера живуть
-            // у розмітці (data-i18n="modal.messenger*"), а не тут - JS їх не читає.
-            messengerInvalid: 'Перевірте номер Telegram / Viber.',
             groupNote: thr => `Від ${thr} пасажирів перевізник бере передоплату за 1 квиток. До ${thr - 1} включно - без передоплати, оплата водієві.`
         },
         order: {
@@ -1313,6 +1313,7 @@
                 <div class="fg"><label class="f-lbl">${T.pax.firstName}</label><input type="text" class="f-inp pax-name" placeholder="${T.pax.firstNamePh}" autocomplete="given-name"></div>
                 <div class="fg"><label class="f-lbl">${T.pax.lastName}</label><input type="text" class="f-inp pax-surname" placeholder="${T.pax.lastNamePh}" autocomplete="family-name"></div>
                 <div class="fg pax-phone-fg"><label class="f-lbl">${T.pax.phone}</label><input type="tel" class="f-inp pax-phone" placeholder="${T.pax.phonePh}" inputmode="tel" autocomplete="tel"><div class="ph-hint"></div></div>
+                <div class="fg pax-msgr-fg"><label class="f-lbl">${T.pax.messenger} <span class="f-opt">- ${T.pax.messengerOptional}</span></label><input type="tel" class="f-inp pax-messenger" placeholder="${T.pax.phonePh}" inputmode="tel"><div class="ph-hint"></div></div>
             </div>
         </div>`;
     }
@@ -1430,20 +1431,16 @@
         if (h) { h.textContent = ''; h.classList.remove('bad'); }
         inp.style.borderColor = '';
     }
+    // Телефон і мессенджер розбираються однаково; різниця лише в тому, що порожній
+    // мессенджер - це валідно, а порожній телефон - ні (перевіряється при надсиланні).
+    const isPhoneField = el => el.classList && (el.classList.contains('pax-phone') || el.classList.contains('pax-messenger'));
     document.getElementById('pax-list').addEventListener('focusout', e => {
-        if (e.target.classList && e.target.classList.contains('pax-phone')) showPhoneState(e.target);
+        if (isPhoneField(e.target)) showPhoneState(e.target);
     });
     // Поки людина набирає - не сваримо: червона рамка під час друку лише нервує.
     document.getElementById('pax-list').addEventListener('input', e => {
-        if (e.target.classList && e.target.classList.contains('pax-phone')) clearPhoneHint(e.target);
+        if (isPhoneField(e.target)) clearPhoneHint(e.target);
     });
-
-    // Мессенджер - одне поле на заявку, необовʼязкове. Перевірка та сама, що й для телефону.
-    const messengerEl = document.getElementById('c-messenger');
-    if (messengerEl) {
-        messengerEl.addEventListener('blur', () => showPhoneState(messengerEl));
-        messengerEl.addEventListener('input', () => clearPhoneHint(messengerEl));
-    }
 
     document.getElementById('add-pax').addEventListener('click', () => {
         const row = addPax();
@@ -1825,9 +1822,10 @@
         const passengers = [];
         let firstError = null;
         rows.forEach((row, i) => {
-            const nameEl = row.querySelector('.pax-name'), surEl = row.querySelector('.pax-surname'), phEl = row.querySelector('.pax-phone');
+            const nameEl = row.querySelector('.pax-name'), surEl = row.querySelector('.pax-surname');
+            const phEl = row.querySelector('.pax-phone'), mgEl = row.querySelector('.pax-messenger');
             const name = nameEl.value.trim(), surname = surEl.value.trim();
-            [nameEl, surEl, phEl].forEach(el => el.style.borderColor = '');
+            [nameEl, surEl, phEl, mgEl].forEach(el => el.style.borderColor = '');
             let ok = true;
             if (name.length < 1) { nameEl.style.borderColor = 'var(--red)'; ok = false; }
             if (surname.length < 1) { surEl.style.borderColor = 'var(--red)'; ok = false; }
@@ -1838,6 +1836,13 @@
             if (!pr.ok) {
                 ok = false;
                 if (!firstError) firstError = pr.reason === 'empty' ? T.pax.phoneRequired : phoneErrText(pr);
+            }
+            // Мессенджер необовʼязковий: порожнє поле валідне, заповнене - перевіряємо
+            const mr = showPhoneState(mgEl);
+            const messenger = mr.ok ? mr.e164 : '';
+            if (!mr.ok && mr.reason !== 'empty') {
+                ok = false;
+                if (!firstError) firstError = T.pax.messengerInvalid(i + 1);
             }
             if (!ok && !firstError) firstError = T.order.fillAllFields;
             // знижка (якщо обрана) - з блоку під коментарем за індексом пасажира
@@ -1850,18 +1855,11 @@
             }
             // Обране місце: i-те обране → i-й пасажир (0 = автоматично)
             passengers.push({
-                name, surname, phone, ticket_type, discount_label, discount_percent,
+                name, surname, phone, messenger, ticket_type, discount_label, discount_percent,
                 seat: (_seatSel[i] && _seatSel[i].id) || 0,
                 seat_name: (_seatSel[i] && _seatSel[i].name) || ''
             });
         });
-        // Мессенджер: порожнє поле валідне, заповнене - перевіряємо як звичайний номер
-        const mgR = messengerEl ? PHONE.parsePhone(messengerEl.value) : { reason: 'empty' };
-        if (messengerEl && !mgR.ok && mgR.reason !== 'empty') {
-            showPhoneState(messengerEl);
-            if (!firstError) firstError = T.modal.messengerInvalid;
-        }
-        const client_messenger = mgR.ok ? mgR.e164 : '';
         if (firstError) { alert(firstError); return; }
 
         const willBook = canBookNow();
@@ -1872,7 +1870,6 @@
         const rt = selRoute || {};
         const payload = {
             passengers,
-            client_messenger,
             comment: document.getElementById('c-comment').value.trim(),
             // У заявку йде КАНОНІЧНА українська назва зі списку міст, а не вміст поля:
             // на англійській версії в полі стоїть перекладена назва, і в базу, в

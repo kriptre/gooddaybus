@@ -166,7 +166,10 @@ const ERR = {
         uk: (i, cc, exp, got) => `У номері пасажира №${i} після коду +${cc} має бути ${exp} цифр, а введено ${got}.`,
         en: (i, cc, exp, got) => `The phone number of passenger #${i} must have ${exp} digits after the +${cc} country code, but ${got} were entered.`
     },
-    messengerPhoneInvalid: { uk: 'Перевірте номер Telegram / Viber.', en: 'Check the Telegram / Viber number.' },
+    messengerPhoneInvalid: {
+        uk: i => `Перевірте номер Telegram / Viber пасажира №${i}.`,
+        en: i => `Check the Telegram / Viber number of passenger #${i}.`
+    },
     tooManyOrders: { uk: 'Забагато заявок. Спробуйте трохи пізніше або зателефонуйте нам.', en: 'Too many requests. Please try again later or call us.' },
     tooManyRequestsShort: { uk: 'Забагато запитів', en: 'Too many requests' },
     bookingNotFound: { uk: 'Бронь не знайдено', en: 'Booking not found' },
@@ -648,6 +651,8 @@ function orderMessageText(order, footer) {
     if (pax.length) {
         t += `\n\n👥 <b>Пасажири:</b>\n` +
             pax.map((p, i) => `${i + 1}. ${escHtml(p.name)} ${escHtml(p.surname)} - ${escHtml(p.phone)}` +
+                // Мессенджер показуємо лише якщо він справді інший - інакше дубль номера
+                (p.messenger && p.messenger !== p.phone ? ` 💬 ${escHtml(p.messenger)}` : '') +
                 (p.discount_percent > 0
                     ? ` 🏷 <i>${escHtml(p.discount_label || 'знижка')}</i>${basePrice ? ` → <b>${paxPrice(p)} ${escHtml(curSym)}</b>` : ''}`
                     : '')).join('\n');
@@ -857,7 +862,7 @@ async function verifyBookable(body, paxCount) {
 // Створення брони в contrabus → { ok, tickets:[{id,pdf}] } або { ok:false, reason }
 // skipChecks=true - для легітимних "дублів" (зворотний рейс, мама+дитина на 1 номер),
 // які ми вже самі визнали безпечними; інакше contrabus відбив би їх повторною перевіркою.
-async function createBooking(data_bundle, passengers, skipChecks = false, messenger = '') {
+async function createBooking(data_bundle, passengers, skipChecks = false) {
     if (BOOKING_DRY_RUN) {
         console.log(`[Booking] DRY RUN — бронь НЕ створюється, фейкові квитки${skipChecks ? ' (skip_checks)' : ''}`);
         return { ok: true, tickets: passengers.map((p, i) => ({ id: `DRYRUN-${i + 1}`, pdf: '' })) };
@@ -871,11 +876,10 @@ async function createBooking(data_bundle, passengers, skipChecks = false, messen
             skip_checks: skipChecks, // false - contrabus перевіряє дублі/чорний список; true - для вже схвалених дублів
             // Повний набір полів зі схеми create_booking - як у реальних бронях диспетчера
             // (відсутність будь-якого ключа дає 400 "missing some required fields")
-            passengers_data: passengers.map((p, i) => ({
+            passengers_data: passengers.map(p => ({
                 name: p.name, surname: p.surname, phone: p.phone,
-                // viber у диспетчера = телефон; якщо клієнт вказав окремий мессенджер -
-                // він іде основному контакту (перший пасажир), бо поле одне на заявку
-                viber: (i === 0 && messenger) ? messenger : p.phone,
+                // viber у диспетчера = телефон, якщо пасажир не вказав окремий мессенджер
+                viber: p.messenger || p.phone,
                 email: '',
                 comments: 'Онлайн-бронь із сайту gooddaybus.com',  // видно диспетчеру - відрізнити від ручних
                 ticket_type: +p.ticket_type || 0,   // id знижки з get_route_discounts (0 = повний квиток)
@@ -974,7 +978,8 @@ app.post('/api/order', async (req, res) => {
             .slice(0, MAX_PASSENGERS)
             .map(p => ({
                 name: cap(String(p.name || '').trim(), 80), surname: cap(String(p.surname || '').trim(), 80),
-                phone: cap(String(p.phone || '').trim(), 32), // нормалізується нижче, після перевірки
+                phone: cap(String(p.phone || '').trim(), 32),         // нормалізуються нижче,
+                messenger: cap(String(p.messenger || '').trim(), 32), // після перевірки
                 ticket_type: cap(p.ticket_type || '', 40), discount_label: cap(String(p.discount_label || '').trim(), 80), discount_percent: +p.discount_percent || 0,
                 // Обране місце (id для create_booking + номер для людей); 0 = автоматично
                 seat: Math.max(0, parseInt(p.seat, 10) || 0), seat_name: cap(String(p.seat_name || '').trim(), 8)
@@ -1000,16 +1005,16 @@ app.post('/api/order', async (req, res) => {
                 return reject400('passengerPhoneInvalid', i + 1);
             }
             p.phone = r.e164; // далі всюди йде лише E.164
-        }
 
-        // Мессенджер - один на заявку, необовʼязковий. Порожнє значення валідне.
-        let client_messenger = '';
-        const rawMg = cap(String(req.body.client_messenger || '').trim(), 32);
-        if (rawMg) {
-            const mg = parsePhone(rawMg);
-            if (!mg.ok) return reject400('messengerPhoneInvalid');
-            client_messenger = mg.e164;
+            // Мессенджер необовʼязковий: порожнє поле валідне, заповнене - перевіряємо
+            if (p.messenger) {
+                const mg = parsePhone(p.messenger);
+                if (!mg.ok) return reject400('messengerPhoneInvalid', i + 1);
+                p.messenger = mg.e164;
+            }
         }
+        // Основний контакт заявки - перший пасажир, як і client_name/client_phone
+        const client_messenger = list[0].messenger || '';
 
         // 3) Обмеження частоти за IP
         const ip = req.ip || req.connection?.remoteAddress || 'unknown';
@@ -1098,14 +1103,14 @@ app.post('/api/order', async (req, res) => {
             // вважати дублем, тож бронюємо з skip_checks, щоб і він не відбив.
             const repeatedPhone = new Set(list.map(p => digitsOf(p.phone))).size < list.length;
             const doBook = async (skip) => {
-                let b = await createBooking(verdict.route.data_bundle, list, skip, client_messenger).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
+                let b = await createBooking(verdict.route.data_bundle, list, skip).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
                 // Обрані місця могли зайняти, поки клієнт заповнював форму: повторюємо
                 // з автоматичними місцями (краще бронь без бажаного місця, ніж без броні)
                 const wantedSeats = list.filter(p => +p.seat > 0).map(p => p.seat_name || p.seat);
                 if (!b.ok && wantedSeats.length) {
                     console.log(`[Booking] Відмова з обраними місцями (${wantedSeats.join(', ')}) - повтор з автоместами`);
                     const autoList = list.map(p => ({ ...p, seat: 0 }));
-                    b = await createBooking(verdict.route.data_bundle, autoList, skip, client_messenger).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
+                    b = await createBooking(verdict.route.data_bundle, autoList, skip).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
                     if (b.ok) {
                         seat_note = 'Обрані місця виявились недоступні - місця призначено автоматично.';
                         check_warning = `⚠️ Клієнт обирав місця (${wantedSeats.join(', ')}), але вони вже зайняті - бронь пройшла з автоматичними місцями. За можливості пересадіть.`;
@@ -1501,7 +1506,7 @@ app.get('/api/orders/export.csv', requireAdmin, (req, res) => {
             return `"${s.replace(/"/g, '""')}"`;
         };
         const fmtDt = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('uk-UA'); };
-        const paxStr = o => { try { const a = JSON.parse(o.passengers); return Array.isArray(a) ? a.map(p => `${p.name} ${p.surname} (${p.phone})`).join('; ') : ''; } catch { return ''; } };
+        const paxStr = o => { try { const a = JSON.parse(o.passengers); return Array.isArray(a) ? a.map(p => `${p.name} ${p.surname} (${p.phone}${p.messenger && p.messenger !== p.phone ? ', Telegram/Viber: ' + p.messenger : ''})`).join('; ') : ''; } catch { return ''; } };
         const lines = [headers.map(esc).join(',')];
         rows.forEach(o => lines.push([
             o.id, fmtDt(o.created_at), STATUS_UA[o.status] || o.status,
