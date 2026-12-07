@@ -663,6 +663,10 @@ function orderMessageText(order, footer) {
         }
     } else {
         t += `\n\n👤 ${escHtml(order.client_name)} - ${escHtml(order.client_phone)}`;
+        // Окремий мессенджер показуємо лише якщо він справді інший - інакше дубль номера
+        if (order.client_messenger && order.client_messenger !== order.client_phone) {
+            t += `\n💬 ${escHtml(order.client_messenger)}`;
+        }
     }
     if (order.pet) t += `\n\n🐾 <b>Їде з твариною</b> - уточнити розмір і вартість перевезення`;
     if (order.comment) t += `\n\n💬 ${escHtml(order.comment)}`;
@@ -853,7 +857,7 @@ async function verifyBookable(body, paxCount) {
 // Створення брони в contrabus → { ok, tickets:[{id,pdf}] } або { ok:false, reason }
 // skipChecks=true - для легітимних "дублів" (зворотний рейс, мама+дитина на 1 номер),
 // які ми вже самі визнали безпечними; інакше contrabus відбив би їх повторною перевіркою.
-async function createBooking(data_bundle, passengers, skipChecks = false) {
+async function createBooking(data_bundle, passengers, skipChecks = false, messenger = '') {
     if (BOOKING_DRY_RUN) {
         console.log(`[Booking] DRY RUN — бронь НЕ створюється, фейкові квитки${skipChecks ? ' (skip_checks)' : ''}`);
         return { ok: true, tickets: passengers.map((p, i) => ({ id: `DRYRUN-${i + 1}`, pdf: '' })) };
@@ -867,9 +871,11 @@ async function createBooking(data_bundle, passengers, skipChecks = false) {
             skip_checks: skipChecks, // false - contrabus перевіряє дублі/чорний список; true - для вже схвалених дублів
             // Повний набір полів зі схеми create_booking - як у реальних бронях диспетчера
             // (відсутність будь-якого ключа дає 400 "missing some required fields")
-            passengers_data: passengers.map(p => ({
+            passengers_data: passengers.map((p, i) => ({
                 name: p.name, surname: p.surname, phone: p.phone,
-                viber: p.phone,                     // у бронях диспетчера viber завжди = телефон
+                // viber у диспетчера = телефон; якщо клієнт вказав окремий мессенджер -
+                // він іде основному контакту (перший пасажир), бо поле одне на заявку
+                viber: (i === 0 && messenger) ? messenger : p.phone,
                 email: '',
                 comments: 'Онлайн-бронь із сайту gooddaybus.com',  // видно диспетчеру - відрізнити від ручних
                 ticket_type: +p.ticket_type || 0,   // id знижки з get_route_discounts (0 = повний квиток)
@@ -996,6 +1002,15 @@ app.post('/api/order', async (req, res) => {
             p.phone = r.e164; // далі всюди йде лише E.164
         }
 
+        // Мессенджер - один на заявку, необовʼязковий. Порожнє значення валідне.
+        let client_messenger = '';
+        const rawMg = cap(String(req.body.client_messenger || '').trim(), 32);
+        if (rawMg) {
+            const mg = parsePhone(rawMg);
+            if (!mg.ok) return reject400('messengerPhoneInvalid');
+            client_messenger = mg.e164;
+        }
+
         // 3) Обмеження частоти за IP
         const ip = req.ip || req.connection?.remoteAddress || 'unknown';
         if (orderLimited(ip)) {
@@ -1083,14 +1098,14 @@ app.post('/api/order', async (req, res) => {
             // вважати дублем, тож бронюємо з skip_checks, щоб і він не відбив.
             const repeatedPhone = new Set(list.map(p => digitsOf(p.phone))).size < list.length;
             const doBook = async (skip) => {
-                let b = await createBooking(verdict.route.data_bundle, list, skip).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
+                let b = await createBooking(verdict.route.data_bundle, list, skip, client_messenger).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
                 // Обрані місця могли зайняти, поки клієнт заповнював форму: повторюємо
                 // з автоматичними місцями (краще бронь без бажаного місця, ніж без броні)
                 const wantedSeats = list.filter(p => +p.seat > 0).map(p => p.seat_name || p.seat);
                 if (!b.ok && wantedSeats.length) {
                     console.log(`[Booking] Відмова з обраними місцями (${wantedSeats.join(', ')}) - повтор з автоместами`);
                     const autoList = list.map(p => ({ ...p, seat: 0 }));
-                    b = await createBooking(verdict.route.data_bundle, autoList, skip).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
+                    b = await createBooking(verdict.route.data_bundle, autoList, skip, client_messenger).catch(e => ({ ok: false, reason: cap(e.message, 200) }));
                     if (b.ok) {
                         seat_note = 'Обрані місця виявились недоступні - місця призначено автоматично.';
                         check_warning = `⚠️ Клієнт обирав місця (${wantedSeats.join(', ')}), але вони вже зайняті - бронь пройшла з автоматичними місцями. За можливості пересадіть.`;
@@ -1141,7 +1156,9 @@ app.post('/api/order', async (req, res) => {
             route_date: cap(req.body.route_date, 40), route_time: cap(req.body.route_time, 40),
             route_price: cap(req.body.route_price, 40), route_carrier: cap(req.body.route_carrier, 120),
             page: cap(req.body.page, 300), landing: cap(req.body.landing, 300),
-            passengers: list, client_name, client_phone, check_warning, booked, tickets,
+            // client_messenger - ПЕРЕВІРЕНЕ значення; мусить стояти після ...req.body,
+            // інакше в базу поїде сирий рядок із браузера в обхід parsePhone
+            passengers: list, client_name, client_phone, client_messenger, check_warning, booked, tickets,
             pet: !!req.body.pet, token: bookToken
         });
         console.log(`[Order] Нова заявка #${order.id} — ${logStr(client_name, 80)}, ${logStr(client_phone, 24)}, пасажирів: ${list.length}`
@@ -1474,7 +1491,7 @@ app.get('/api/clients', requireAdmin, (req, res) => {
 app.get('/api/orders/export.csv', requireAdmin, (req, res) => {
     try {
         const rows = db.listOrders(req.query.status, req.query.q);
-        const headers = ['ID', 'Створено', 'Статус', "Ім'я", 'Телефон', 'Звідки', 'Куди',
+        const headers = ['ID', 'Створено', 'Статус', "Ім'я", 'Телефон', 'Telegram/Viber', 'Звідки', 'Куди',
                          'Станція звідки', 'Станція куди', 'Дата рейсу', 'Час', 'Місць', 'Пасажири', 'Ціна', 'Перевізник', 'Коментар', 'Нотатка менеджера'];
         // Захист від CSV-інʼєкції: значення, що починається з = + - @ (або tab/CR),
         // Excel може виконати як формулу. Префіксуємо апострофом — клітинка лишається текстом.
@@ -1488,7 +1505,7 @@ app.get('/api/orders/export.csv', requireAdmin, (req, res) => {
         const lines = [headers.map(esc).join(',')];
         rows.forEach(o => lines.push([
             o.id, fmtDt(o.created_at), STATUS_UA[o.status] || o.status,
-            o.client_name, o.client_phone, o.route_from, o.route_to,
+            o.client_name, o.client_phone, o.client_messenger || '', o.route_from, o.route_to,
             o.route_from_station, o.route_to_station,
             o.route_date, o.route_time, o.seats || 1, paxStr(o), o.route_price, o.route_carrier, o.comment, o.manager_note
         ].map(esc).join(',')));

@@ -332,6 +332,9 @@
             titleBook: 'Бронювання поїздки',
             titleOrder: 'Замовити поїздку',
             groupPrepayBadge: 'Попередня оплата 1 квитка',
+            // Підпис, позначка "необовʼязково" та placeholder поля мессенджера живуть
+            // у розмітці (data-i18n="modal.messenger*"), а не тут - JS їх не читає.
+            messengerInvalid: 'Перевірте номер Telegram / Viber.',
             groupNote: thr => `Від ${thr} пасажирів перевізник бере передоплату за 1 квиток. До ${thr - 1} включно - без передоплати, оплата водієві.`
         },
         order: {
@@ -1435,6 +1438,13 @@
         if (e.target.classList && e.target.classList.contains('pax-phone')) clearPhoneHint(e.target);
     });
 
+    // Мессенджер - одне поле на заявку, необовʼязкове. Перевірка та сама, що й для телефону.
+    const messengerEl = document.getElementById('c-messenger');
+    if (messengerEl) {
+        messengerEl.addEventListener('blur', () => showPhoneState(messengerEl));
+        messengerEl.addEventListener('input', () => clearPhoneHint(messengerEl));
+    }
+
     document.getElementById('add-pax').addEventListener('click', () => {
         const row = addPax();
         row.querySelector('.pax-name').focus();
@@ -1845,6 +1855,13 @@
                 seat_name: (_seatSel[i] && _seatSel[i].name) || ''
             });
         });
+        // Мессенджер: порожнє поле валідне, заповнене - перевіряємо як звичайний номер
+        const mgR = messengerEl ? PHONE.parsePhone(messengerEl.value) : { reason: 'empty' };
+        if (messengerEl && !mgR.ok && mgR.reason !== 'empty') {
+            showPhoneState(messengerEl);
+            if (!firstError) firstError = T.modal.messengerInvalid;
+        }
+        const client_messenger = mgR.ok ? mgR.e164 : '';
         if (firstError) { alert(firstError); return; }
 
         const willBook = canBookNow();
@@ -1855,6 +1872,7 @@
         const rt = selRoute || {};
         const payload = {
             passengers,
+            client_messenger,
             comment: document.getElementById('c-comment').value.trim(),
             // У заявку йде КАНОНІЧНА українська назва зі списку міст, а не вміст поля:
             // на англійській версії в полі стоїть перекладена назва, і в базу, в

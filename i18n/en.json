@@ -133,6 +133,9 @@
     "send": "Send",
     "titleOrder": "Order the trip",
     "addPax": "Add passenger",
+    "messengerLabel": "Telegram / Viber",
+    "messengerOptional": "- optional",
+    "messengerPlaceholder": "+380 XX XXX XX XX",
     "more": "More options",
     "petLabel": "Traveling with a pet",
     "petNo": "No pet",
@@ -304,6 +307,7 @@
       "titleBook": "Book the trip",
       "titleOrder": "Order the trip",
       "groupPrepayBadge": "Prepayment for 1 ticket",
+      "messengerInvalid": "Check the Telegram / Viber number.",
       "groupNote": "From {thr} passengers, the carrier requires prepayment for 1 ticket. Up to {thrMinus1} - no prepayment, pay the driver."
     },
     "order": {

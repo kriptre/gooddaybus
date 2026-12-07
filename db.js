@@ -79,6 +79,7 @@ if (!_cols.includes('booked')) db.exec('ALTER TABLE orders ADD COLUMN booked INT
 if (!_cols.includes('tickets')) db.exec('ALTER TABLE orders ADD COLUMN tickets TEXT');
 if (!_cols.includes('pet')) db.exec('ALTER TABLE orders ADD COLUMN pet INTEGER DEFAULT 0');
 if (!_cols.includes('page')) db.exec('ALTER TABLE orders ADD COLUMN page TEXT');       // сторінка, з якої лишили заявку
+if (!_cols.includes('client_messenger')) db.exec('ALTER TABLE orders ADD COLUMN client_messenger TEXT'); // Telegram/Viber, якщо відрізняється від телефону
 if (!_cols.includes('landing')) db.exec('ALTER TABLE orders ADD COLUMN landing TEXT'); // сторінка входу на сайт (utm)
 if (!_cols.includes('token')) db.exec('ALTER TABLE orders ADD COLUMN token TEXT'); // публічний токен сторінки броні
 
@@ -103,17 +104,17 @@ function createOrder(data) {
     const now = new Date().toISOString();
     const stmt = db.prepare(`
         INSERT INTO orders
-            (created_at, updated_at, status, client_name, client_phone, comment,
+            (created_at, updated_at, status, client_name, client_phone, client_messenger, comment,
              route_from, route_to, route_date, route_time, route_price, route_carrier, manager_note, seats, passengers,
              route_from_station, route_to_station, check_warning, booked, tickets, pet, page, landing, token)
         VALUES
-            (?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const passengers = Array.isArray(data.passengers) ? data.passengers : [];
     const seats = passengers.length || Math.min(99, Math.max(1, parseInt(data.seats, 10) || 1));
     const info = stmt.run(
         now, now,
-        data.client_name, data.client_phone, data.comment || '',
+        data.client_name, data.client_phone, data.client_messenger || '', data.comment || '',
         data.route_from || '', data.route_to || '', data.route_date || '',
         data.route_time || '', data.route_price || '', data.route_carrier || '', seats,
         passengers.length ? JSON.stringify(passengers) : null,

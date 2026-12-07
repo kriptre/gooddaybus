@@ -504,6 +504,7 @@
                         <div>
                             <div class="o-name">${esc(o.client_name)}</div>
                             <a href="tel:${esc(o.client_phone)}" class="o-phone"><svg class="ic" style="font-size:11px" aria-hidden="true"><use href="/_sprite.svg#i-phone"></use></svg> ${esc(o.client_phone)}</a>
+                            ${o.client_messenger && o.client_messenger !== o.client_phone ? `<a href="tel:${esc(o.client_messenger)}" class="o-phone" title="Telegram / Viber"><svg class="ic" style="font-size:11px" aria-hidden="true"><use href="/_sprite.svg#i-telegram"></use></svg> ${esc(o.client_messenger)}</a>` : ''}
                         </div>
                     </div>
                     <div class="o-meta">
