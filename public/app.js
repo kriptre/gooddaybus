@@ -310,7 +310,6 @@
             phoneRequired: 'Вкажіть номер телефону - менеджер зателефонує для підтвердження.',
             messenger: 'Telegram / Viber',
             messengerOptional: 'необовʼязково',
-            messengerInvalid: n => `Перевірте номер Telegram / Viber пасажира №${n}.`,
             title: n => `Пасажир №${n}`,
             fullTicket: 'Повний квиток',
             discTitle: 'Знижка для пасажирів',
@@ -341,7 +340,6 @@
             send: 'Надіслати',
             booking: 'Бронюємо...',
             sending: 'Надсилаємо...',
-            fillAllFields: 'Заповніть дані всіх пасажирів.',
             yourSeats: 'Ваші місця',
             bookedTitle: 'Місця заброньовано!',
             bookedTextWithTickets: 'Оплата - водієві при посадці.<br>Збережіть свої квитки:',
@@ -1826,31 +1824,27 @@
         }
         const rows = [...document.querySelectorAll('#pax-list .pax-row')];
         const passengers = [];
-        let firstError = null;
+        // Помилку показуємо на самому полі - червона рамка й текст під ним. Спливаюче
+        // вікно поверх форми не потрібне: воно перекриває те саме поле, яке треба
+        // виправити, і людині доводиться його закривати, щоб побачити, де помилка.
+        // Замість нього прокручуємо до першого поганого поля й ставимо туди курсор.
+        let firstBad = null;
         rows.forEach((row, i) => {
             const nameEl = row.querySelector('.pax-name'), surEl = row.querySelector('.pax-surname');
             const phEl = row.querySelector('.pax-phone'), mgEl = row.querySelector('.pax-messenger');
             const name = nameEl.value.trim(), surname = surEl.value.trim();
             [nameEl, surEl, phEl, mgEl].forEach(el => el.style.borderColor = '');
-            let ok = true;
-            if (name.length < 1) { nameEl.style.borderColor = 'var(--red)'; ok = false; }
-            if (surname.length < 1) { surEl.style.borderColor = 'var(--red)'; ok = false; }
+            if (name.length < 1) { nameEl.style.borderColor = 'var(--red)'; if (!firstBad) firstBad = nameEl; }
+            if (surname.length < 1) { surEl.style.borderColor = 'var(--red)'; if (!firstBad) firstBad = surEl; }
             // showPhoneState сам малює рамку й підказку, тому викликаємо його ПІСЛЯ
             // скидання кольорів вище - інакше воно затерло б свою ж рамку.
             const pr = showPhoneState(phEl, true);
             const phone = pr.ok ? pr.e164 : phEl.value.trim();
-            if (!pr.ok) {
-                ok = false;
-                if (!firstError) firstError = pr.reason === 'empty' ? T.pax.phoneRequired : phoneErrText(pr);
-            }
+            if (!pr.ok && !firstBad) firstBad = phEl;
             // Мессенджер необовʼязковий: порожнє поле валідне, заповнене - перевіряємо
             const mr = showPhoneState(mgEl);
             const messenger = mr.ok ? mr.e164 : '';
-            if (!mr.ok && mr.reason !== 'empty') {
-                ok = false;
-                if (!firstError) firstError = T.pax.messengerInvalid(i + 1);
-            }
-            if (!ok && !firstError) firstError = T.order.fillAllFields;
+            if (!mr.ok && mr.reason !== 'empty' && !firstBad) firstBad = mgEl;
             // знижка (якщо обрана) - з блоку під коментарем за індексом пасажира
             const sel = _discOpen ? document.querySelector(`#disc-block .disc-sel[data-i="${i}"]`) : null;
             let ticket_type = '', discount_label = '', discount_percent = 0;
@@ -1866,7 +1860,11 @@
                 seat_name: (_seatSel[i] && _seatSel[i].name) || ''
             });
         });
-        if (firstError) { alert(firstError); return; }
+        if (firstBad) {
+            firstBad.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            firstBad.focus({ preventScroll: true });
+            return;
+        }
 
         const willBook = canBookNow();
         const btn = document.getElementById('m-submit');

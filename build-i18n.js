@@ -140,6 +140,7 @@ const FN_SPECS_SRC = `[
     { path: 'card.ratingTitle', params: ['raw', 'max'] },
     { path: 'card.moreBtn', params: ['n', 'total', 'word'] },
     { path: 'pax.title', params: ['n'] },
+    { path: 'pax.phoneLength', params: ['cc', 'exp', 'got'] },
     { path: 'pax.total', params: ['n', 'word'] },
     { path: 'seats.deck', params: ['n'] },
     { path: 'seats.chosen', params: ['names', 'n', 'need'] },

@@ -286,3 +286,33 @@ test('lib/phone.js склеєно в app.min.js', () => {
     assert.ok(min.includes('Чехія'), 'таблиця країн неповна');
     assert.ok(min.includes('PHONE'), 'у app.min.js немає PHONE');
 });
+
+// Ключ-функція в T_UK (напр. pax.phoneLength) англійською приходить зі словника
+// звичайним РЯДКОМ із підстановками "{cc}". Функцією його робить лише build-i18n.js
+// за списком FN_SPECS. Забули там рядок - українська версія працює як завжди, а на
+// англійській код викликає рядок як функцію, ловить TypeError і обробник форми падає
+// цілком: кнопка просто перестає реагувати. Саме так поле телефону поїхало в прод.
+test('кожен ключ-функція T_UK перелічений у FN_SPECS build-i18n.js', () => {
+    const T_UK = extractObjectLiteral(fs.readFileSync(path.join(PUB, 'app.js'), 'utf8'), 'const T_UK = {');
+    const fnPaths = [];
+    (function walk(o, prefix) {
+        Object.keys(o).forEach(k => {
+            const v = o[k], p = prefix ? `${prefix}.${k}` : k;
+            if (typeof v === 'function') fnPaths.push(p);
+            else if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, p);
+        });
+    })(T_UK, '');
+    assert.ok(fnPaths.length > 5, 'функцій у T_UK підозріло мало - розбір зламався');
+
+    const buildSrc = fs.readFileSync(path.join(__dirname, '..', 'build-i18n.js'), 'utf8');
+    const from = buildSrc.indexOf('const FN_SPECS_SRC'), to = buildSrc.indexOf('EXPAND_FUNCTIONS_SRC');
+    assert.ok(from >= 0 && to > from, 'не знайдено блок FN_SPECS_SRC у build-i18n.js');
+    const covered = new Set(
+        (buildSrc.slice(from, to).match(/path:\s*'([^']+)'/g) || []).map(m => m.replace(/path:\s*'|'$/g, ''))
+    );
+    // seats.hint - єдиний випадок з умовним фрагментом, EXPAND_FUNCTIONS_SRC збирає його вручну
+    covered.add('seats.hint');
+
+    const missing = fnPaths.filter(p => !covered.has(p)).sort();
+    assert.deepEqual(missing, [], 'функції T_UK без запису у FN_SPECS: ' + missing.join(', '));
+});
