@@ -31,7 +31,11 @@ const tj = async src => {
     return r.code;
 };
 const kb = s => (Buffer.byteLength(s) / 1024).toFixed(0);
-const srcApp = rd('app.js'), srcCommon = rd('common.js'), srcCss = rd('styles.css');
+// lib/phone.js - спільний модуль клієнта й сервера (сервер робить require). Клеїмо його
+// ПЕРЕД app.js, щоб глобальний PHONE існував до першого виклику, і щоб не було зайвого
+// HTTP-запиту - так само, як fonts.css клеїться перед styles.css нижче.
+const srcPhone = fs.readFileSync(path.join(__dirname, 'lib', 'phone.js'), 'utf8');
+const srcApp = srcPhone + '\n' + rd('app.js'), srcCommon = rd('common.js'), srcCss = rd('styles.css');
 const minApp = await tj(srcApp);
 const minCommon = await tj(srcCommon);
 // @font-face локальних шрифтів - на початок CSS: один запит замість окремого файлу шрифтів

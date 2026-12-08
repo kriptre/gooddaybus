@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const os = require('os');
 const crypto = require('node:crypto');
 const db = require('./db');
+const { parsePhone } = require('./lib/phone.js'); // спільний із клієнтом розбір телефонів
 
 // Завантажуємо секрети з файлу .env (якщо є). Node 22+ має вбудований loadEnvFile.
 try { process.loadEnvFile(); } catch { /* .env необов'язковий */ }
@@ -157,6 +158,18 @@ const ERR = {
     noPassengers: { uk: 'Додайте хоча б одного пасажира', en: 'Add at least one passenger' },
     passengerNameRequired: { uk: i => `Вкажіть ім'я та прізвище пасажира №${i}`, en: i => `Enter the first and last name of passenger #${i}` },
     passengerPhoneInvalid: { uk: i => `Перевірте телефон пасажира №${i}`, en: i => `Check the phone number of passenger #${i}` },
+    passengerPhoneUnknownCountry: {
+        uk: i => `Не вдалося визначити країну за номером пасажира №${i}. Почніть із коду країни, напр. +380 або +48.`,
+        en: i => `Could not detect the country from the phone number of passenger #${i}. Start with a country code, e.g. +380 or +48.`
+    },
+    passengerPhoneLength: {
+        uk: (i, cc, exp, got) => `У номері пасажира №${i} після коду +${cc} має бути ${exp} цифр, а введено ${got}.`,
+        en: (i, cc, exp, got) => `The phone number of passenger #${i} must have ${exp} digits after the +${cc} country code, but ${got} were entered.`
+    },
+    messengerPhoneInvalid: {
+        uk: i => `Перевірте номер Telegram / Viber пасажира №${i}.`,
+        en: i => `Check the Telegram / Viber number of passenger #${i}.`
+    },
     tooManyOrders: { uk: 'Забагато заявок. Спробуйте трохи пізніше або зателефонуйте нам.', en: 'Too many requests. Please try again later or call us.' },
     tooManyRequestsShort: { uk: 'Забагато запитів', en: 'Too many requests' },
     bookingNotFound: { uk: 'Бронь не знайдено', en: 'Booking not found' },
@@ -638,6 +651,8 @@ function orderMessageText(order, footer) {
     if (pax.length) {
         t += `\n\n👥 <b>Пасажири:</b>\n` +
             pax.map((p, i) => `${i + 1}. ${escHtml(p.name)} ${escHtml(p.surname)} - ${escHtml(p.phone)}` +
+                // Мессенджер показуємо лише якщо він справді інший - інакше дубль номера
+                (p.messenger && p.messenger !== p.phone ? ` 💬 ${escHtml(p.messenger)}` : '') +
                 (p.discount_percent > 0
                     ? ` 🏷 <i>${escHtml(p.discount_label || 'знижка')}</i>${basePrice ? ` → <b>${paxPrice(p)} ${escHtml(curSym)}</b>` : ''}`
                     : '')).join('\n');
@@ -653,6 +668,10 @@ function orderMessageText(order, footer) {
         }
     } else {
         t += `\n\n👤 ${escHtml(order.client_name)} - ${escHtml(order.client_phone)}`;
+        // Окремий мессенджер показуємо лише якщо він справді інший - інакше дубль номера
+        if (order.client_messenger && order.client_messenger !== order.client_phone) {
+            t += `\n💬 ${escHtml(order.client_messenger)}`;
+        }
     }
     if (order.pet) t += `\n\n🐾 <b>Їде з твариною</b> - уточнити розмір і вартість перевезення`;
     if (order.comment) t += `\n\n💬 ${escHtml(order.comment)}`;
@@ -748,23 +767,14 @@ async function initTelegram() {
     console.log('   🔘 Telegram-кнопки керування заявками активні');
 }
 
-const phoneDigits = s => (String(s || '').match(/\d/g) || []).length;
 const cap = (v, n) => String(v == null ? '' : v).slice(0, n); // обрізаємо надто довгі рядки
 // Для підстановки НЕДОВІРЕНИХ рядків у console.log: прибираємо переноси/керівні символи,
 // інакше зловмисник \n-ом у полі підробляє цілі рядки лога (перевірено - працювало)
 const logStr = (v, n = 200) => cap(v, n).replace(/[\x00-\x1f\x7f]+/g, ' ');
 
-// Нормалізація телефону: люди в Україні часто вводять без коду країни (067...) або без
-// плюса (380...). Прибираємо роздільники та приводимо явно українські формати до
-// +380XXXXXXXXX. Іноземні номери з "+" чи "00" не вгадуємо - лишаємо як ввели.
-function normalizePhone(raw) {
-    let s = String(raw || '').trim().replace(/[\s\-().]/g, '');
-    if (/^00\d{8,}$/.test(s)) s = '+' + s.slice(2); // 0038067... → +38067...
-    if (s.startsWith('+')) return s;
-    if (/^380\d{9}$/.test(s)) return '+' + s;       // 380671234567 → +380671234567
-    if (/^0\d{9}$/.test(s)) return '+38' + s;       // 0671234567  → +380671234567
-    return s;
-}
+// Нормалізація й перевірка телефону - у lib/phone.js, спільному з клієнтом. Раніше тут
+// була власна копія, яка розійшлася з клієнтською, і яка з польського 501234567 робила
+// неіснуючий український +38501234567.
 const MAX_PASSENGERS = 30;
 
 // ==========================================
@@ -868,7 +878,8 @@ async function createBooking(data_bundle, passengers, skipChecks = false) {
             // (відсутність будь-якого ключа дає 400 "missing some required fields")
             passengers_data: passengers.map(p => ({
                 name: p.name, surname: p.surname, phone: p.phone,
-                viber: p.phone,                     // у бронях диспетчера viber завжди = телефон
+                // viber у диспетчера = телефон, якщо пасажир не вказав окремий мессенджер
+                viber: p.messenger || p.phone,
                 email: '',
                 comments: 'Онлайн-бронь із сайту gooddaybus.com',  // видно диспетчеру - відрізнити від ручних
                 ticket_type: +p.ticket_type || 0,   // id знижки з get_route_discounts (0 = повний квиток)
@@ -967,7 +978,8 @@ app.post('/api/order', async (req, res) => {
             .slice(0, MAX_PASSENGERS)
             .map(p => ({
                 name: cap(String(p.name || '').trim(), 80), surname: cap(String(p.surname || '').trim(), 80),
-                phone: normalizePhone(cap(String(p.phone || '').trim(), 32)),
+                phone: cap(String(p.phone || '').trim(), 32),         // нормалізуються нижче,
+                messenger: cap(String(p.messenger || '').trim(), 32), // після перевірки
                 ticket_type: cap(p.ticket_type || '', 40), discount_label: cap(String(p.discount_label || '').trim(), 80), discount_percent: +p.discount_percent || 0,
                 // Обране місце (id для create_booking + номер для людей); 0 = автоматично
                 seat: Math.max(0, parseInt(p.seat, 10) || 0), seat_name: cap(String(p.seat_name || '').trim(), 8)
@@ -982,11 +994,27 @@ app.post('/api/order', async (req, res) => {
             if (p.name.length < 1 || p.surname.length < 1) {
                 return reject400('passengerNameRequired', i + 1);
             }
-            const d = phoneDigits(p.phone);
-            if (d < 9 || d > 15) {
+            const r = parsePhone(p.phone);
+            if (!r.ok) {
+                if (r.reason === 'length') {
+                    return reject400('passengerPhoneLength', i + 1, r.cc, r.expected.join(' або '), r.got);
+                }
+                if (r.reason === 'unknownCountry') {
+                    return reject400('passengerPhoneUnknownCountry', i + 1);
+                }
                 return reject400('passengerPhoneInvalid', i + 1);
             }
+            p.phone = r.e164; // далі всюди йде лише E.164
+
+            // Мессенджер необовʼязковий: порожнє поле валідне, заповнене - перевіряємо
+            if (p.messenger) {
+                const mg = parsePhone(p.messenger);
+                if (!mg.ok) return reject400('messengerPhoneInvalid', i + 1);
+                p.messenger = mg.e164;
+            }
         }
+        // Основний контакт заявки - перший пасажир, як і client_name/client_phone
+        const client_messenger = list[0].messenger || '';
 
         // 3) Обмеження частоти за IP
         const ip = req.ip || req.connection?.remoteAddress || 'unknown';
@@ -1133,7 +1161,9 @@ app.post('/api/order', async (req, res) => {
             route_date: cap(req.body.route_date, 40), route_time: cap(req.body.route_time, 40),
             route_price: cap(req.body.route_price, 40), route_carrier: cap(req.body.route_carrier, 120),
             page: cap(req.body.page, 300), landing: cap(req.body.landing, 300),
-            passengers: list, client_name, client_phone, check_warning, booked, tickets,
+            // client_messenger - ПЕРЕВІРЕНЕ значення; мусить стояти після ...req.body,
+            // інакше в базу поїде сирий рядок із браузера в обхід parsePhone
+            passengers: list, client_name, client_phone, client_messenger, check_warning, booked, tickets,
             pet: !!req.body.pet, token: bookToken
         });
         console.log(`[Order] Нова заявка #${order.id} — ${logStr(client_name, 80)}, ${logStr(client_phone, 24)}, пасажирів: ${list.length}`
@@ -1466,7 +1496,7 @@ app.get('/api/clients', requireAdmin, (req, res) => {
 app.get('/api/orders/export.csv', requireAdmin, (req, res) => {
     try {
         const rows = db.listOrders(req.query.status, req.query.q);
-        const headers = ['ID', 'Створено', 'Статус', "Ім'я", 'Телефон', 'Звідки', 'Куди',
+        const headers = ['ID', 'Створено', 'Статус', "Ім'я", 'Телефон', 'Telegram/Viber', 'Звідки', 'Куди',
                          'Станція звідки', 'Станція куди', 'Дата рейсу', 'Час', 'Місць', 'Пасажири', 'Ціна', 'Перевізник', 'Коментар', 'Нотатка менеджера'];
         // Захист від CSV-інʼєкції: значення, що починається з = + - @ (або tab/CR),
         // Excel може виконати як формулу. Префіксуємо апострофом — клітинка лишається текстом.
@@ -1476,11 +1506,11 @@ app.get('/api/orders/export.csv', requireAdmin, (req, res) => {
             return `"${s.replace(/"/g, '""')}"`;
         };
         const fmtDt = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('uk-UA'); };
-        const paxStr = o => { try { const a = JSON.parse(o.passengers); return Array.isArray(a) ? a.map(p => `${p.name} ${p.surname} (${p.phone})`).join('; ') : ''; } catch { return ''; } };
+        const paxStr = o => { try { const a = JSON.parse(o.passengers); return Array.isArray(a) ? a.map(p => `${p.name} ${p.surname} (${p.phone}${p.messenger && p.messenger !== p.phone ? ', Telegram/Viber: ' + p.messenger : ''})`).join('; ') : ''; } catch { return ''; } };
         const lines = [headers.map(esc).join(',')];
         rows.forEach(o => lines.push([
             o.id, fmtDt(o.created_at), STATUS_UA[o.status] || o.status,
-            o.client_name, o.client_phone, o.route_from, o.route_to,
+            o.client_name, o.client_phone, o.client_messenger || '', o.route_from, o.route_to,
             o.route_from_station, o.route_to_station,
             o.route_date, o.route_time, o.seats || 1, paxStr(o), o.route_price, o.route_carrier, o.comment, o.manager_note
         ].map(esc).join(',')));

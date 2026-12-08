@@ -275,3 +275,14 @@ test('node build-routes.js двічі поспіль лишає public/ незм
     const diffs = [...allKeys].filter(k => before[k] !== after[k]).sort();
     assert.deepEqual(diffs, [], 'другий прогін білда змінив файли: ' + diffs.join(', '));
 });
+
+// lib/phone.js - спільний модуль клієнта й сервера. Білд приклеює його до app.js перед
+// terser. Без цього тесту склейка могла б тихо зникнути з build-routes.js, а клієнт
+// поїхав би зі старою перевіркою телефону - і ніхто б не помітив до скарги клієнта.
+test('lib/phone.js склеєно в app.min.js', () => {
+    const min = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.min.js'), 'utf8');
+    // Назви країн переживають terser - це рядкові літерали
+    assert.ok(min.includes('Україна'), 'у app.min.js немає таблиці країн');
+    assert.ok(min.includes('Чехія'), 'таблиця країн неповна');
+    assert.ok(min.includes('PHONE'), 'у app.min.js немає PHONE');
+});

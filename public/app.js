@@ -303,6 +303,14 @@
             lastNamePh: 'Петренко',
             phone: 'Телефон',
             phonePh: '+380 XX XXX XX XX',
+            phoneUnknownCountry: 'Не вдалося визначити країну. Почніть із коду країни, напр. +380 або +48.',
+            phoneChars: 'Номер має складатися лише з цифр.',
+            phoneNoNumber: 'Після коду країни немає самого номера.',
+            phoneLength: (cc, exp, got) => `У номері +${cc} має бути ${exp} цифр після коду, а ви ввели ${got}.`,
+            phoneRequired: 'Вкажіть номер телефону - менеджер зателефонує для підтвердження.',
+            messenger: 'Telegram / Viber',
+            messengerOptional: 'необовʼязково',
+            messengerInvalid: n => `Перевірте номер Telegram / Viber пасажира №${n}.`,
             title: n => `Пасажир №${n}`,
             fullTicket: 'Повний квиток',
             discTitle: 'Знижка для пасажирів',
@@ -333,7 +341,6 @@
             send: 'Надіслати',
             booking: 'Бронюємо...',
             sending: 'Надсилаємо...',
-            phoneIncomplete: 'Перевірте номер телефону - здається, він введений неповністю.',
             fillAllFields: 'Заповніть дані всіх пасажирів.',
             yourSeats: 'Ваші місця',
             bookedTitle: 'Місця заброньовано!',
@@ -1305,7 +1312,8 @@
             <div class="pax-grid">
                 <div class="fg"><label class="f-lbl">${T.pax.firstName}</label><input type="text" class="f-inp pax-name" placeholder="${T.pax.firstNamePh}" autocomplete="given-name"></div>
                 <div class="fg"><label class="f-lbl">${T.pax.lastName}</label><input type="text" class="f-inp pax-surname" placeholder="${T.pax.lastNamePh}" autocomplete="family-name"></div>
-                <div class="fg pax-phone-fg"><label class="f-lbl">${T.pax.phone}</label><input type="tel" class="f-inp pax-phone" placeholder="${T.pax.phonePh}" inputmode="tel" autocomplete="tel"></div>
+                <div class="fg pax-phone-fg"><label class="f-lbl">${T.pax.phone}</label><input type="tel" class="f-inp pax-phone" placeholder="${T.pax.phonePh}" inputmode="tel" autocomplete="tel"><div class="ph-hint"></div></div>
+                <div class="fg pax-msgr-fg"><label class="f-lbl">${T.pax.messenger} <span class="f-opt">- ${T.pax.messengerOptional}</span></label><input type="tel" class="f-inp pax-messenger" placeholder="${T.pax.phonePh}" inputmode="tel"><div class="ph-hint"></div></div>
             </div>
         </div>`;
     }
@@ -1392,16 +1400,52 @@
     }
     // Нормалізація телефону при виході з поля: 067... → +38067..., 380... → +380...
     // (те саме робить і сервер - тут лише щоб людина одразу бачила результат)
-    const normPhone = raw => {
-        let s = String(raw || '').trim().replace(/[\s\-().]/g, '');
-        if (/^00\d{8,}$/.test(s)) s = '+' + s.slice(2);
-        if (s.startsWith('+')) return s;
-        if (/^380\d{9}$/.test(s)) return '+' + s;
-        if (/^0\d{9}$/.test(s)) return '+38' + s;
-        return raw.trim();
-    };
+    // Текст помилки з коду причини, який повернув PHONE.parsePhone
+    function phoneErrText(r) {
+        if (r.reason === 'chars') return T.pax.phoneChars;
+        if (r.reason === 'noNumber') return T.pax.phoneNoNumber;
+        if (r.reason === 'length') return T.pax.phoneLength(r.cc, r.expected.join(' / '), r.got);
+        return T.pax.phoneUnknownCountry;
+    }
+    // Малює стан поля і повертає результат розбору, щоб викликач не парсив удруге.
+    // required=true - лише при надсиланні форми: порожній телефон стає помилкою нарівні
+    // з іменем і прізвищем. Поки людина ходить по полях, порожнє поле не сваримо,
+    // а мессенджер порожнім валідний завжди.
+    function showPhoneState(inp, required) {
+        const hint = inp.parentNode.querySelector('.ph-hint');
+        const r = PHONE.parsePhone(inp.value);
+        if (r.reason === 'empty') {
+            if (hint) {
+                hint.textContent = required ? T.pax.phoneRequired : '';
+                hint.classList[required ? 'add' : 'remove']('bad');
+            }
+            inp.style.borderColor = required ? 'var(--red)' : '';
+            return r;
+        }
+        if (!r.ok) {
+            if (hint) { hint.textContent = phoneErrText(r); hint.classList.add('bad'); }
+            inp.style.borderColor = 'var(--red)';
+            return r;
+        }
+        inp.value = PHONE.formatPhone(r.e164);
+        if (hint) { hint.textContent = r.country[LANG === 'en' ? 'nameEn' : 'nameUk']; hint.classList.remove('bad'); }
+        inp.style.borderColor = '';
+        return r;
+    }
+    function clearPhoneHint(inp) {
+        const h = inp.parentNode.querySelector('.ph-hint');
+        if (h) { h.textContent = ''; h.classList.remove('bad'); }
+        inp.style.borderColor = '';
+    }
+    // Телефон і мессенджер розбираються однаково; різниця лише в тому, що порожній
+    // мессенджер - це валідно, а порожній телефон - ні (перевіряється при надсиланні).
+    const isPhoneField = el => el.classList && (el.classList.contains('pax-phone') || el.classList.contains('pax-messenger'));
     document.getElementById('pax-list').addEventListener('focusout', e => {
-        if (e.target.classList && e.target.classList.contains('pax-phone')) e.target.value = normPhone(e.target.value);
+        if (isPhoneField(e.target)) showPhoneState(e.target);
+    });
+    // Поки людина набирає - не сваримо: червона рамка під час друку лише нервує.
+    document.getElementById('pax-list').addEventListener('input', e => {
+        if (isPhoneField(e.target)) clearPhoneHint(e.target);
     });
 
     document.getElementById('add-pax').addEventListener('click', () => {
@@ -1784,14 +1828,28 @@
         const passengers = [];
         let firstError = null;
         rows.forEach((row, i) => {
-            const nameEl = row.querySelector('.pax-name'), surEl = row.querySelector('.pax-surname'), phEl = row.querySelector('.pax-phone');
-            const name = nameEl.value.trim(), surname = surEl.value.trim(), phone = phEl.value.trim();
-            const digits = (phone.match(/\d/g) || []).length;
-            [nameEl, surEl, phEl].forEach(el => el.style.borderColor = '');
+            const nameEl = row.querySelector('.pax-name'), surEl = row.querySelector('.pax-surname');
+            const phEl = row.querySelector('.pax-phone'), mgEl = row.querySelector('.pax-messenger');
+            const name = nameEl.value.trim(), surname = surEl.value.trim();
+            [nameEl, surEl, phEl, mgEl].forEach(el => el.style.borderColor = '');
             let ok = true;
             if (name.length < 1) { nameEl.style.borderColor = 'var(--red)'; ok = false; }
             if (surname.length < 1) { surEl.style.borderColor = 'var(--red)'; ok = false; }
-            if (!phone || digits < 9) { phEl.style.borderColor = 'var(--red)'; ok = false; if (phone && digits < 9 && !firstError) firstError = T.order.phoneIncomplete; }
+            // showPhoneState сам малює рамку й підказку, тому викликаємо його ПІСЛЯ
+            // скидання кольорів вище - інакше воно затерло б свою ж рамку.
+            const pr = showPhoneState(phEl, true);
+            const phone = pr.ok ? pr.e164 : phEl.value.trim();
+            if (!pr.ok) {
+                ok = false;
+                if (!firstError) firstError = pr.reason === 'empty' ? T.pax.phoneRequired : phoneErrText(pr);
+            }
+            // Мессенджер необовʼязковий: порожнє поле валідне, заповнене - перевіряємо
+            const mr = showPhoneState(mgEl);
+            const messenger = mr.ok ? mr.e164 : '';
+            if (!mr.ok && mr.reason !== 'empty') {
+                ok = false;
+                if (!firstError) firstError = T.pax.messengerInvalid(i + 1);
+            }
             if (!ok && !firstError) firstError = T.order.fillAllFields;
             // знижка (якщо обрана) - з блоку під коментарем за індексом пасажира
             const sel = _discOpen ? document.querySelector(`#disc-block .disc-sel[data-i="${i}"]`) : null;
@@ -1803,7 +1861,7 @@
             }
             // Обране місце: i-те обране → i-й пасажир (0 = автоматично)
             passengers.push({
-                name, surname, phone, ticket_type, discount_label, discount_percent,
+                name, surname, phone, messenger, ticket_type, discount_label, discount_percent,
                 seat: (_seatSel[i] && _seatSel[i].id) || 0,
                 seat_name: (_seatSel[i] && _seatSel[i].name) || ''
             });
