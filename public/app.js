@@ -1408,12 +1408,18 @@
         return T.pax.phoneUnknownCountry;
     }
     // Малює стан поля і повертає результат розбору, щоб викликач не парсив удруге.
-    function showPhoneState(inp) {
+    // required=true - лише при надсиланні форми: порожній телефон стає помилкою нарівні
+    // з іменем і прізвищем. Поки людина ходить по полях, порожнє поле не сваримо,
+    // а мессенджер порожнім валідний завжди.
+    function showPhoneState(inp, required) {
         const hint = inp.parentNode.querySelector('.ph-hint');
         const r = PHONE.parsePhone(inp.value);
         if (r.reason === 'empty') {
-            if (hint) { hint.textContent = ''; hint.classList.remove('bad'); }
-            inp.style.borderColor = '';
+            if (hint) {
+                hint.textContent = required ? T.pax.phoneRequired : '';
+                hint.classList[required ? 'add' : 'remove']('bad');
+            }
+            inp.style.borderColor = required ? 'var(--red)' : '';
             return r;
         }
         if (!r.ok) {
@@ -1831,7 +1837,7 @@
             if (surname.length < 1) { surEl.style.borderColor = 'var(--red)'; ok = false; }
             // showPhoneState сам малює рамку й підказку, тому викликаємо його ПІСЛЯ
             // скидання кольорів вище - інакше воно затерло б свою ж рамку.
-            const pr = showPhoneState(phEl);
+            const pr = showPhoneState(phEl, true);
             const phone = pr.ok ? pr.e164 : phEl.value.trim();
             if (!pr.ok) {
                 ok = false;
